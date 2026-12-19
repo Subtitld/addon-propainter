@@ -56,6 +56,10 @@ class Cancelled(Exception):
     pass
 
 
+class ReadFailed(Exception):
+    """FFmpeg read nothing of a video Subtitld wrote."""
+
+
 # ---------------------------------------------------------------------------
 # The request
 # ---------------------------------------------------------------------------
@@ -131,6 +135,20 @@ def ffmpeg():
     return shutil.which('ffmpeg') or 'ffmpeg'
 
 
+def outside_env():
+    """The environment for a program from outside the bundle: a PyInstaller bundle points the library path at
+    its own libraries (an older libstdc++ among them), which FFmpeg's would not load with."""
+    env = dict(os.environ)
+    if getattr(sys, 'frozen', False):
+        for name in ('LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH'):
+            original = env.pop(name + '_ORIG', None)
+            if original is not None:
+                env[name] = original
+            else:
+                env.pop(name, None)
+    return env
+
+
 class Reader:
     """The frames of an FFV1 video one after another, as numpy arrays (H, W, channels)."""
 
@@ -138,9 +156,14 @@ class Reader:
         self.shape = (height, width) if grey else (height, width, 3)
         self.size = width * height * (1 if grey else 3)
         flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0) if sys.platform == 'win32' else 0
-        self.process = subprocess.Popen([ffmpeg(), '-v', 'error', '-nostdin', '-i', path, '-f', 'rawvideo',
-                                         '-pix_fmt', 'gray' if grey else 'rgb24', '-'],
-                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags)
+        self.path = path
+        try:
+            self.process = subprocess.Popen([ffmpeg(), '-v', 'error', '-nostdin', '-i', path, '-f', 'rawvideo',
+                                             '-pix_fmt', 'gray' if grey else 'rgb24', '-'],
+                                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags,
+                                            env=outside_env())
+        except OSError as error:
+            raise ReadFailed(f'FFmpeg could not be started ({error})') from None
 
     def read(self):
         data = self.process.stdout.read(self.size)
@@ -148,11 +171,21 @@ class Reader:
             return None
         return np.frombuffer(data, np.uint8).reshape(self.shape)
 
-    def close(self):
+    def failure(self):
+        """What FFmpeg said, when it read nothing."""
         try:
-            self.process.stdout.close()
-        except OSError:
-            pass
+            self.process.wait(timeout=10)
+            said = self.process.stderr.read().decode('utf-8', 'replace').strip()
+        except (OSError, subprocess.TimeoutExpired):
+            said = ''
+        return said.splitlines()[-1] if said else f'exit code {self.process.returncode}'
+
+    def close(self):
+        for stream in (self.process.stdout, self.process.stderr):
+            try:
+                stream.close()
+            except OSError:
+                pass
         if self.process.poll() is None:
             self.process.kill()
         self.process.wait()
@@ -172,9 +205,13 @@ def frames(request):
         for number in range(request['first'], request['end']):
             picture = pictures.read()
             if picture is None:
+                if number == request['first']:
+                    raise ReadFailed(f'the frames could not be read: {pictures.failure()}')
                 return
             selection = still if masks is None else masks.read()
             if selection is None:
+                if number == request['first']:
+                    raise ReadFailed(f'the selection could not be read: {masks.failure()}')
                 return
             yield number, picture, selection
     finally:

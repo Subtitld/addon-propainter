@@ -36,6 +36,9 @@ NEIGHBOURS = 10
 REF_STRIDE = 10
 SUB_VIDEO = 80
 # The most pixels a frame is worked on at, by the `detail` option.
+# RAFT is run at this share of the working size, above FLOW_SCALE_FROM pixels on the short side.
+FLOW_SCALE = 0.5
+FLOW_SCALE_FROM = 96
 WORK_PIXELS = {'fast': 320 * 180, 'normal': 640 * 360, 'high': 960 * 540}
 
 
@@ -171,7 +174,26 @@ class Engine:
 
     # -- flow ------------------------------------------------------------------------------------------------
     def raft(self, frames):
-        """Forward and backward flows between consecutive frames, in clips as the original does."""
+        """Forward and backward flows between consecutive frames, in clips as the original does; at half the
+        working size (FLOW_SCALE) and scaled back up, as RAFT is half of ProPainter's time and the flow is
+        smooth."""
+        count, _, height, width = frames.shape
+        small_w, small_h = max(8, int(width * FLOW_SCALE) // 8 * 8), max(8, int(height * FLOW_SCALE) // 8 * 8)
+        if (small_w, small_h) != (width, height) and min(width, height) >= FLOW_SCALE_FROM:
+            small = np.stack([resize(f.transpose(1, 2, 0), small_w, small_h).transpose(2, 0, 1) for f in frames])
+            forward, backward = self._raft(small)
+            return self._flow_up(forward, width, height), self._flow_up(backward, width, height)
+        return self._raft(frames)
+
+    @staticmethod
+    def _flow_up(flows, width, height):
+        _, _, h, w = flows.shape
+        out = np.stack([resize(f.transpose(1, 2, 0), width, height).transpose(2, 0, 1) for f in flows])
+        out[:, 0] *= width / w
+        out[:, 1] *= height / h
+        return out
+
+    def _raft(self, frames):
         count, _, _, width = frames.shape
         clip = 12 if width <= 640 else 8 if width <= 720 else 4 if width <= 1280 else 2
         forward, backward = [], []

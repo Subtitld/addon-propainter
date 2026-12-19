@@ -171,6 +171,8 @@ def _spawn(req_id: str, params: dict) -> None:
             _emit_error(req_id, ERR_BAD_PARAMS, str(error))
         except removal.Cancelled:
             _emit_error(req_id, ERR_CANCELLED, 'cancelled')
+        except removal.ReadFailed as error:
+            _emit_error(req_id, ERR_INTERNAL, str(error))
         except FileNotFoundError as error:
             _emit_error(req_id, ERR_INTERNAL, f'{error}: the add-on is incomplete, reinstall it.')
         except MemoryError:

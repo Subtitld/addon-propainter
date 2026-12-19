@@ -105,3 +105,21 @@ def test_png_is_read_back():
     raw = zlib.decompress(data[data.index(b'IDAT') + 4:data.index(b'IEND') - 8])
     rows = np.frombuffer(raw, np.uint8).reshape(height, width * 4 + 1)[:, 1:].reshape(height, width, 4)
     assert (width, height) == (5, 3) and (rows == rgba).all()
+
+
+def test_a_video_that_cannot_be_read_says_so(clip):
+    broken = clip['tmp'] / 'broken.mkv'
+    broken.write_bytes(b'not a video')
+    parsed = removal.parse(request(clip, frames_path=str(broken)), addon.SETTINGS)
+    with pytest.raises(removal.ReadFailed, match='frames could not be read'):
+        removal.run(parsed, lambda pictures, holes: pictures)
+
+
+def test_ffmpeg_gets_the_library_path_from_outside_the_bundle(monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, 'frozen', True, raising=False)
+    monkeypatch.setenv('LD_LIBRARY_PATH', '/bundle/_internal')
+    monkeypatch.setenv('LD_LIBRARY_PATH_ORIG', '/usr/local/lib')
+    assert removal.outside_env()['LD_LIBRARY_PATH'] == '/usr/local/lib'
+    monkeypatch.delenv('LD_LIBRARY_PATH_ORIG')
+    assert 'LD_LIBRARY_PATH' not in removal.outside_env()
