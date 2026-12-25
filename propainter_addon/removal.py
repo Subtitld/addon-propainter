@@ -26,6 +26,10 @@ What is taken out (`options`)
 
 The answer: patches.json {patches: [{frame, x, y, w, h, file}]}, one PNG a frame where something was
 taken out: the filled picture over the hole, a soft edge around it, clear elsewhere.
+
+While it works, `partial` messages {patches, through} tell the frames finished since the last one: every
+frame before `through` is done, so Subtitld (27.01) shows them before the rest are made. An older one
+passes them over.
 """
 
 from __future__ import annotations
@@ -36,6 +40,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import zlib
 
 import numpy as np
@@ -46,6 +51,7 @@ DARK_LEVEL = 70      # brightness up to which one counts as a dark letter's
 OUTLINE = 3          # pixels of outline taken with the letters
 STROKES_IN_HEIGHT = 14   # a letter's stroke is about the selection's height over this
 STROKE_LEAST, STROKE_MOST = 2, 12
+PART_SECONDS = 0.25   # the frames finished are told this often at most
 
 
 class BadRequest(Exception):
@@ -344,22 +350,25 @@ def edge(taken):
 # ---------------------------------------------------------------------------
 # One request
 # ---------------------------------------------------------------------------
-def run(request, fill, report=lambda done, total: None, cancelled=lambda: False, window=1, overlap=0):
+def run(request, fill, report=lambda done, total: None, cancelled=lambda: False, window=1, overlap=0,
+        part=None):
     """Take what the request says out of each of its frames with `fill`, and write the patches.
 
     `fill(pictures, holes)` gets lists of `window` frames at most (H, W, 3 uint8 pictures and their H, W
     uint8 holes, 255 where to fill) and returns the filled pictures. Windows after the first start
-    `overlap` frames before the last one ended, and the frames they share are blended. Returns
-    patches.json's path."""
+    `overlap` frames before the last one ended, and the frames they share are blended.
+    `part(patches, through)`, when given, is told the patches written since the last time as frames are
+    finished, every frame before `through` being done. Returns patches.json's path."""
     writer = Writer(request)
     total = request['end'] - request['first']
     what, grown = request['options'].get('what', 'all'), request['options'].get('grow', 2)
     pending = []       # (number, picture, hole) not yet filled
     held = []          # (number, filled, hole) from the last window, for the overlap
     done = 0
+    told, told_at = 0, time.monotonic()
 
     def flush(final=False):
-        nonlocal pending, held, done
+        nonlocal pending, held, done, told, told_at
         if cancelled():
             raise Cancelled()
         if not pending:
@@ -384,6 +393,9 @@ def run(request, fill, report=lambda done, total: None, cancelled=lambda: False,
                     writer.add(number, result, edge(taken))
                 done += 1
                 report(done, total)
+        if part is not None and not final and time.monotonic() - told_at >= PART_SECONDS:
+            part(writer.patches[told:], request['first'] + done)
+            told, told_at = len(writer.patches), time.monotonic()
         if final:
             pending, held = [], []
             return

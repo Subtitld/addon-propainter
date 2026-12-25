@@ -1,7 +1,7 @@
 {
   "manifest_version": 1,
   "id": "propainter",
-  "version": "26.12.1",
+  "version": "26.12.2",
   "display_name": "ProPainter (accurate removal)",
   "summary": "Takes text, a logo, a thing or a person out of the video: select it on a video layer (keys move the selection, or a mask shapes it) and ProPainter fills the hole from the frames around it, carrying what the camera shows a moment earlier or later along the optical flow, so the fill holds still and moves with the picture. On ONNX Runtime on the CPU: several seconds a frame. Non-commercial use only (ProPainter's S-Lab licence).",
   "author": "Subtitld",

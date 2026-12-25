@@ -366,15 +366,18 @@ def engine() -> Engine:
         return _engine
 
 
-def fill(pictures, holes, detail='normal', model: Engine | None = None, report=lambda done, total: None):
+def fill(pictures, holes, detail='normal', model: Engine | None = None, report=lambda done, total: None,
+         cancelled=lambda: False):
     """`pictures` (H, W, 3 uint8, one a frame) with their `holes` (H, W uint8, 255 where to fill) filled in by
-    ProPainter from one another; worked on at the detail's size and laid back inside the holes only."""
+    ProPainter from one another; worked on at the detail's size and laid back inside the holes only.
+    Requests take turns; `cancelled` stops this one alone."""
     model = model or engine()
     height, width = pictures[0].shape[:2]
     w, h = work_size(width, height, detail)
     small = np.stack([resize(p, w, h) for p in pictures])
     small_holes = np.stack([resize(hole, w, h) >= 64 for hole in holes])
     with model.lock:
+        model.cancelled = cancelled
         filled = model.inpaint(small, small_holes, report)
     out = []
     for picture, hole, done in zip(pictures, holes, filled):

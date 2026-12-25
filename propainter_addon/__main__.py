@@ -122,7 +122,6 @@ def _handle(state: _Request, params: dict) -> None:
     request = removal.parse(params, SETTINGS)
     options = request['options']
     model = engine.engine()
-    model.cancelled = state.cancel.is_set
     started = time.monotonic()
     last = [0.0]
     total = request['end'] - request['first']
@@ -135,6 +134,9 @@ def _handle(state: _Request, params: dict) -> None:
             _emit({'id': state.id, 'type': 'progress', 'value': round(min(1.0, value), 4),
                    'message': f'{done_frames[0]} of {total} frames'})
 
+    def part(patches, through):
+        _emit({'id': state.id, 'type': 'partial', 'data': {'patches': patches, 'through': through}})
+
     def report(done, count):
         done_frames[0] = done
         send(done / max(1, count))
@@ -143,12 +145,12 @@ def _handle(state: _Request, params: dict) -> None:
         # Within a window, the generator's steps move the bar between the frames already written.
         base = done_frames[0]
         share = len(pictures) - (WINDOW_OVERLAP if base + len(pictures) < total else 0)
-        return engine.fill(pictures, holes, options['detail'], model,
+        return engine.fill(pictures, holes, options['detail'], model, cancelled=state.cancel.is_set,
                            report=lambda n, m: send((base + share * n / max(1, m)) / max(1, total)))
 
     try:
         manifest = removal.run(request, fill, report=report, cancelled=state.cancel.is_set, window=WINDOW,
-                               overlap=WINDOW_OVERLAP)
+                               overlap=WINDOW_OVERLAP, part=part)
     except engine.Interrupted:
         raise removal.Cancelled() from None
     elapsed = time.monotonic() - started
